@@ -176,8 +176,56 @@ func Newer(a, b string) bool {
 	case y.pre == "":
 		return false
 	default:
-		return x.pre > y.pre
+		return comparePrerelease(x.pre, y.pre) > 0
 	}
+}
+
+// comparePrerelease follows semantic version precedence: identifiers separated
+// by dots are compared one by one, and numeric identifiers as numbers. Compare
+// their lengths instead of parsing integers so large build numbers do not
+// overflow.
+func comparePrerelease(a, b string) int {
+	left, right := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(left) && i < len(right); i++ {
+		x, y := left[i], right[i]
+		xNumber, yNumber := digitsOnly(x), digitsOnly(y)
+		switch {
+		case xNumber && yNumber:
+			x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
+			if len(x) != len(y) {
+				if len(x) > len(y) {
+					return 1
+				}
+				return -1
+			}
+		case xNumber:
+			return -1
+		case yNumber:
+			return 1
+		}
+		if cmp := strings.Compare(x, y); cmp != 0 {
+			return cmp
+		}
+	}
+	if len(left) > len(right) {
+		return 1
+	}
+	if len(left) < len(right) {
+		return -1
+	}
+	return 0
+}
+
+func digitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, char := range s {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // AssetName is the executable of a release for a system, of this Variant.
