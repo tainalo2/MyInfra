@@ -586,6 +586,7 @@ export type UpdateJobStep = {
   k3s?: string;
   status: "pending" | "running" | "done" | "failed" | "skipped";
   detail?: string;
+  canBypassDrain?: boolean;
 };
 
 export type UpdateJob = {

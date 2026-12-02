@@ -111,6 +111,43 @@ func TestRewindStartsTheFailedServerAgain(t *testing.T) {
 	}
 }
 
+func TestSkipBlockedDrainRequiresAnActualDrainFailure(t *testing.T) {
+	steps := []updateStep{
+		{ServerID: "node", Action: "check", Status: "done"},
+		{ServerID: "node", Action: "drain", Status: "failed", CanBypassDrain: true},
+		{ServerID: "node", Action: "packages", Status: "pending"},
+	}
+	if !skipBlockedDrain(steps) || steps[1].Status != "skipped" || steps[1].CanBypassDrain || steps[2].Status != "pending" {
+		t.Fatalf("drain bypass did not preserve the remaining steps: %+v", steps)
+	}
+	if skipBlockedDrain(steps) {
+		t.Fatal("an already bypassed drain was bypassed again")
+	}
+	cordon := []updateStep{{Action: "drain", Status: "failed"}}
+	if skipBlockedDrain(cordon) {
+		t.Fatal("a failed cordon must never be bypassable")
+	}
+}
+
+func TestRecoverableClusterStepsRequireAPreviouslyInstalledNode(t *testing.T) {
+	steps := []deploy.Step{
+		{ID: "machine", Status: "done"}, {ID: "ssh", Status: "done"}, {ID: "keys", Status: "done"},
+		{ID: "wireguard", Status: "failed"}, {ID: "kubernetes", Status: "pending"}, {ID: "cluster", Status: "pending"},
+	}
+	if !recoverableClusterSteps(steps) {
+		t.Fatal("a previously installed cluster node should be eligible for a health check")
+	}
+	steps[2].Status = "pending"
+	if recoverableClusterSteps(steps) {
+		t.Fatal("a node without installed SSH keys must not be recovered")
+	}
+	steps[2].Status = "done"
+	steps = append(steps, deploy.Step{ID: "gpu", Status: "failed"})
+	if recoverableClusterSteps(steps) {
+		t.Fatal("an unrelated failed step must not be cleared")
+	}
+}
+
 func TestImageImpact(t *testing.T) {
 	stateless := store.Application{ID: "a", Name: "web", Services: []store.Service{{Name: "web", Replicas: 1}}}
 	if got := imageImpact(stateless); got.Effect != effectNone {

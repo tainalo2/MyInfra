@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowUpCircle, RefreshCw, ShieldAlert } from "lucide-react";
 import { api, type AutoUpdates, type Impact, type QuietResult, type QuietUpdate, type ImpactEffect, type Server, type UpdateItem, type UpdateJob, type UpdateJobStep, type UpdatesView, type VersionView } from "./api";
 import { currentLocale, knownMessage, text, type MsgKey } from "./i18n";
-import { Sheet, Spinner, useToast } from "./kit";
+import { ConfirmDialog, Sheet, Spinner, useToast } from "./kit";
 import { useI18n } from "./lang";
 import { usePoll } from "./poll";
 import { useSession } from "./session";
@@ -345,6 +345,7 @@ export function UpdateJobs({ filter }: { filter?: (job: UpdateJob) => boolean })
   const { reload: reloadUpdates } = useUpdates();
   const { data, reload } = usePoll<UpdateJob[]>("/api/update-jobs", 4000);
   const [busy, setBusy] = useState("");
+  const [bypassJob, setBypassJob] = useState<UpdateJob | null>(null);
   const jobs = (data ?? []).filter((job) => !filter || filter(job));
   const running = jobs.some((job) => job.status === "running");
   const wasRunning = useRef(false);
@@ -360,13 +361,21 @@ export function UpdateJobs({ filter }: { filter?: (job: UpdateJob) => boolean })
     setBusy(job.id + action);
     try {
       await api(`/api/update-jobs/${job.id}/${action}`, { method: "POST" });
-      toast(action === "resume" ? text("upd.job.resumed") : text("upd.job.stopping"));
+      toast(action === "resume" ? text("upd.job.resumed") : job.status === "failed" ? text("upd.job.abandoned") : text("upd.job.stopping"));
       await reload();
     } catch (err) {
       toast(err instanceof Error ? err.message : text("common.error"), "bad");
     } finally {
       setBusy("");
     }
+  }
+
+  async function bypassDrain() {
+    if (!bypassJob) return;
+    await api(`/api/update-jobs/${bypassJob.id}/resume`, { method: "POST", body: JSON.stringify({ skipDrain: true }) });
+    toast(text("upd.job.bypassStarted"));
+    setBypassJob(null);
+    await reload();
   }
 
   return (
@@ -384,10 +393,20 @@ export function UpdateJobs({ filter }: { filter?: (job: UpdateJob) => boolean })
           {job.status === "failed" || job.status === "running" ? (
             <div className="mt-4 flex flex-wrap gap-4">
               {job.status === "failed" ? (
-                <Button type="button" variant="secondary" onClick={() => act(job, "resume")} disabled={busy !== ""}>
-                  {busy === job.id + "resume" ? <Spinner /> : null}
-                  {text("upd.job.resume")}
-                </Button>
+                <>
+                  <Button type="button" variant="secondary" onClick={() => act(job, "resume")} disabled={busy !== ""}>
+                    {busy === job.id + "resume" ? <Spinner /> : null}
+                    {text("upd.job.resume")}
+                  </Button>
+                  {job.steps.some((step) => step.status === "failed" && step.action === "drain" && step.canBypassDrain) ? (
+                    <Button type="button" variant="secondary" onClick={() => setBypassJob(job)} disabled={busy !== ""}>
+                      {text("upd.job.bypass")}
+                    </Button>
+                  ) : null}
+                  <TextButton type="button" onClick={() => act(job, "cancel")} disabled={busy !== ""}>
+                    {text("upd.job.abandon")}
+                  </TextButton>
+                </>
               ) : (
                 <TextButton type="button" onClick={() => act(job, "cancel")} disabled={busy !== ""}>
                   {text("upd.job.stop")}
@@ -397,6 +416,18 @@ export function UpdateJobs({ filter }: { filter?: (job: UpdateJob) => boolean })
           ) : null}
         </article>
       ))}
+      {bypassJob ? (
+        <ConfirmDialog
+          title={text("upd.job.bypassTitle", { name: bypassJob.steps.find((step) => step.status === "failed")?.name ?? bypassJob.name })}
+          confirmLabel={text("upd.job.bypass")}
+          phrase={bypassJob.steps.find((step) => step.status === "failed")?.name ?? bypassJob.name}
+          danger
+          onConfirm={bypassDrain}
+          onClose={() => setBypassJob(null)}
+        >
+          {text("upd.job.bypassWarning")}
+        </ConfirmDialog>
+      ) : null}
     </section>
   );
 }

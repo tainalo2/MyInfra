@@ -588,6 +588,16 @@ func (s *Store) SetDeployActive(ctx context.Context, ownerID, id, status, addres
 	return nil
 }
 
+// RecoverFailedClusterDeploy only reconciles the recorded deployment when it
+// has not changed since the caller checked the running node.
+func (s *Store) RecoverFailedClusterDeploy(ctx context.Context, ownerID, id string, before, after []byte) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE servers SET status = 'linked', deploy = $4::jsonb
+		WHERE id = $1 AND owner_id = $2 AND status = 'failed'
+		  AND cluster_id IS NOT NULL AND deploy = $3::jsonb`, id, ownerID, string(before), string(after))
+	return tag.RowsAffected() == 1, err
+}
+
 func (s *Store) RememberMachine(ctx context.Context, ownerID, id, address, providerServerID string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE servers

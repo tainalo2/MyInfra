@@ -63,7 +63,7 @@ func (s *Store) SaveUpdateJob(ctx context.Context, id, status string, steps []by
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE update_jobs SET status = $2, steps = $3,
 			finished_at = CASE WHEN $2 = 'running' THEN NULL ELSE now() END
-		WHERE id = $1 AND (status = 'running' OR ($2 = 'running' AND status = 'failed'))`, id, status, steps)
+			WHERE id = $1 AND (status = 'running' OR (status = 'failed' AND $2 IN ('running', 'cancelled')))`, id, status, steps)
 	if err != nil {
 		return err
 	}

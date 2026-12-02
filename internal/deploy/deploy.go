@@ -292,7 +292,14 @@ func waitReady(ctx context.Context, host Host) error {
 	if last != nil && (strings.Contains(strings.ToLower(last.Error()), "password") || strings.Contains(last.Error(), "mot de passe")) {
 		return fmt.Errorf("Le mot de passe root de la machine a expiré.")
 	}
-	return fmt.Errorf("La machine n'est pas prête pour l'installation.")
+	if last != nil {
+		reason := last.Error()
+		if len(reason) > 200 {
+			reason = reason[len(reason)-200:]
+		}
+		return fmt.Errorf("La machine %s n'est pas prête pour l'installation : %s", host.Address, reason)
+	}
+	return fmt.Errorf("La machine %s n'est pas prête pour l'installation.", host.Address)
 }
 
 func Play(ctx context.Context, host Host, tag string) error {

@@ -249,6 +249,9 @@ type updateStep struct {
 	Waiting []string `json:"waiting,omitempty"`
 	Status  string   `json:"status"`
 	Detail  string   `json:"detail,omitempty"`
+	// Bypass is offered only after kubectl drain failed following a successful
+	// cordon. A failed cordon may mean the control plane is unavailable.
+	CanBypassDrain bool `json:"canBypassDrain,omitempty"`
 }
 
 // planUpdate orders the servers of a job and lists their steps. With k3s,
@@ -536,6 +539,13 @@ func (a *API) writeJobErr(w http.ResponseWriter, err error) {
 }
 
 func (a *API) resumeUpdateJob(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SkipDrain bool `json:"skipDrain"`
+	}
+	if err := readJSON(w, r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "Requête illisible.")
+		return
+	}
 	owner := ownerID(r.Context())
 	job, err := a.Store.UpdateJob(r.Context(), owner, r.PathValue("id"))
 	if err != nil {
@@ -546,19 +556,70 @@ func (a *API) resumeUpdateJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Cette mise à jour n'a pas échoué.")
 		return
 	}
+	if a.updateRunningOn(r.Context(), owner, job.ServerID, job.ClusterID) {
+		writeError(w, http.StatusConflict, "Une autre mise à jour est déjà en cours sur ce cluster.")
+		return
+	}
 	var steps []updateStep
 	if err := json.Unmarshal(job.Steps, &steps); err != nil {
 		a.mapErr(w, err)
 		return
 	}
-	rewind(steps)
+	bypassName := ""
+	if body.SkipDrain {
+		failed := failedUpdateStep(steps)
+		if failed < 0 || steps[failed].Action != "drain" || !steps[failed].CanBypassDrain {
+			writeError(w, http.StatusConflict, "Seul un drainage bloqué peut être ignoré.")
+			return
+		}
+		server, err := a.Store.Server(r.Context(), owner, steps[failed].ServerID)
+		if err != nil {
+			a.mapErr(w, err)
+			return
+		}
+		if server.Status != "linked" {
+			writeError(w, http.StatusConflict, "Le serveur doit être revenu dans le cluster avant de continuer.")
+			return
+		}
+		if err := a.clusterReady(r.Context(), owner, server); err != nil {
+			writeError(w, http.StatusConflict, "Le cluster n'est pas prêt pour une mise à jour sans déplacement : "+commandTail(err))
+			return
+		}
+		bypassName = steps[failed].Name
+		_ = skipBlockedDrain(steps)
+	} else {
+		rewind(steps)
+	}
 	raw, _ := json.Marshal(steps)
 	if err := a.Store.SaveUpdateJob(r.Context(), job.ID, "running", raw); err != nil {
 		a.mapErr(w, err)
 		return
 	}
+	if body.SkipDrain {
+		a.note(r.Context(), owner, newID(), "server.update", "warn", "Mise à jour de "+bypassName+" reprise sans déplacement des pods, à la demande.", job.ServerID, job.ClusterID)
+	}
 	go a.runUpdateJob(job.ID, owner)
 	writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID})
+}
+
+func failedUpdateStep(steps []updateStep) int {
+	for i := range steps {
+		if steps[i].Status == "failed" {
+			return i
+		}
+	}
+	return -1
+}
+
+func skipBlockedDrain(steps []updateStep) bool {
+	i := failedUpdateStep(steps)
+	if i < 0 || steps[i].Action != "drain" || !steps[i].CanBypassDrain {
+		return false
+	}
+	steps[i].Status = "skipped"
+	steps[i].Detail = "Déplacement ignoré à la demande ; les services de ce nœud peuvent être interrompus."
+	steps[i].CanBypassDrain = false
+	return true
 }
 
 // rewind starts the failed server again from its first step: its node was
@@ -585,8 +646,25 @@ func (a *API) cancelUpdateJob(w http.ResponseWriter, r *http.Request) {
 		a.mapErr(w, err)
 		return
 	}
-	if job.Status != "running" {
+	if job.Status != "running" && job.Status != "failed" {
 		writeError(w, http.StatusConflict, "Cette mise à jour est terminée.")
+		return
+	}
+	if job.Status == "failed" {
+		var steps []updateStep
+		_ = json.Unmarshal(job.Steps, &steps)
+		for i := range steps {
+			if steps[i].Status == "failed" || steps[i].Status == "pending" {
+				steps[i].Status = "skipped"
+				steps[i].CanBypassDrain = false
+			}
+		}
+		raw, _ := json.Marshal(steps)
+		if err := a.Store.SaveUpdateJob(r.Context(), job.ID, "cancelled", raw); err != nil {
+			a.mapErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "cancelled"})
 		return
 	}
 	updateJobMu.Lock()
@@ -775,16 +853,42 @@ func (a *API) handBack(ctx context.Context, owner string, step updateStep) {
 	_ = a.Store.SetServerStatus(ctx, server.ID, "updating", "linked")
 }
 
-// kubeHost is where to run kubectl about a node: another control plane when
-// there is one, since the node itself restarts.
+// kubeHost uses a responding control plane, preferring another node because
+// the target may restart. A linked peer with a reachable SSH port can still
+// have an unavailable Kubernetes API, so try the remaining peers.
 func (a *API) kubeHost(ctx context.Context, owner string, server store.Server) (deploy.Host, error) {
-	if host, ok := a.otherPlane(ctx, owner, server); ok {
-		return host, nil
+	return a.findKubeHost(ctx, owner, server, true)
+}
+
+func (a *API) findKubeHost(ctx context.Context, owner string, server store.Server, includeSelf bool) (deploy.Host, error) {
+	rows, err := a.Store.ListServers(ctx, owner)
+	if err != nil {
+		return deploy.Host{}, err
 	}
-	if server.ControlPlane {
-		return a.serverHost(ctx, owner, server.ID)
+	for _, row := range rows {
+		if row.ClusterID != server.ClusterID || !row.ControlPlane || row.ID == server.ID || row.Status != "linked" || row.Address == "" {
+			continue
+		}
+		if state, _ := a.reachOf(row.ID); state != "" {
+			continue
+		}
+		host, err := a.serverHost(ctx, owner, row.ID)
+		if err != nil {
+			continue
+		}
+		if out, err := deploy.SSH(ctx, host, "k3s kubectl get --raw=/readyz"); err == nil && strings.TrimSpace(out) == "ok" {
+			return host, nil
+		}
 	}
-	return a.clusterHost(ctx, owner, server.ClusterID)
+	if includeSelf && server.ControlPlane && server.Address != "" {
+		host, err := a.serverHost(ctx, owner, server.ID)
+		if err == nil {
+			if out, err := deploy.SSH(ctx, host, "k3s kubectl get --raw=/readyz"); err == nil && strings.TrimSpace(out) == "ok" {
+				return host, nil
+			}
+		}
+	}
+	return deploy.Host{}, errString("Aucun plan de contrôle du cluster ne répond à Kubernetes.")
 }
 
 func (a *API) runUpdateStep(ctx context.Context, owner string, steps []updateStep, index int, report func()) error {
@@ -814,19 +918,19 @@ func (a *API) runUpdateStep(ctx context.Context, owner string, steps []updateSte
 			return err
 		}
 		if _, err := deploy.SSH(ctx, host, fmt.Sprintf("k3s kubectl cordon %q", node)); err != nil {
-			return errString("Le nœud n'a pas pu être mis à l'écart.")
+			return errString("Le nœud n'a pas pu être mis à l'écart : " + commandTail(err))
 		}
 		a.movePrimaries(ctx, host, node)
 		// Without --force: copies leave one at a time, as their budgets allow.
 		if _, err := deploy.SSH(ctx, host, fmt.Sprintf("k3s kubectl drain %q --ignore-daemonsets --delete-emptydir-data --timeout=600s", node)); err != nil {
-			return errString("Le nœud ne s'est pas vidé en 10 minutes : une copie ne trouve pas d'autre serveur.")
+			var commandErr *deploy.CommandError
+			step.CanBypassDrain = errors.As(err, &commandErr)
+			return errString("Le nœud ne s'est pas vidé : " + commandTail(err))
 		}
 		return nil
 	case "packages":
-		if server.ClusterID == "" {
-			if err := a.Store.SetServerStatus(ctx, server.ID, "linked", "updating"); err != nil {
-				return err
-			}
+		if err := a.Store.SetServerStatus(ctx, server.ID, "linked", "updating"); err != nil {
+			return err
 		}
 		host, err := a.serverHost(ctx, owner, server.ID)
 		if err != nil {

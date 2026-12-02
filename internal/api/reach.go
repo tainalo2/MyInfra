@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"myinfra/internal/catalog"
+	"myinfra/internal/deploy"
 	"myinfra/internal/provision"
 	"myinfra/internal/store"
 )
@@ -98,8 +101,99 @@ func (a *API) checkReach(ctx context.Context) {
 	}
 	_ = a.Store.PruneHealth(ctx)
 	a.loadReach(ctx, servers)
+	a.recoverFailedClusterNodes(ctx, servers)
 	a.knockApps(ctx, servers)
 	a.emitReachAlerts(ctx, servers)
+}
+
+// A failed deployment is an operation result, not proof that its node is down.
+// A retry may fail while reconciling another cluster peer, after this node
+// already joined. Require both the node and another control plane to see it
+// healthy before clearing that stale failure.
+func (a *API) recoverFailedClusterNodes(ctx context.Context, watched []store.WatchedServer) {
+	if a.Replica {
+		return
+	}
+	for _, candidate := range watched {
+		if candidate.Status != "failed" || candidate.ClusterID == "" || candidate.Address == "" {
+			continue
+		}
+		if state, _ := a.reachOf(candidate.ID); state != "" {
+			continue
+		}
+		row, err := a.Store.Server(ctx, candidate.OwnerID, candidate.ID)
+		if err != nil || row.Status != "failed" {
+			continue
+		}
+		steps := stepsOf(row.Deploy)
+		if !recoverableClusterSteps(steps) {
+			continue
+		}
+		if _, err := a.Store.RunningDestruction(ctx, candidate.OwnerID, "server", row.ID); err == nil {
+			continue
+		} else if !errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		host, err := a.serverHost(checkCtx, candidate.OwnerID, row.ID)
+		if err == nil {
+			command := fmt.Sprintf("systemctl is-active --quiet k3s && wg show myinfra >/dev/null && k3s kubectl get node %q -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'", deploy.NodeName(row.Name))
+			var answer string
+			answer, err = deploy.SSH(checkCtx, host, command)
+			if err == nil && strings.TrimSpace(answer) != "True" {
+				err = fmt.Errorf("node not Ready")
+			}
+		}
+		if err == nil {
+			other, hostErr := a.findKubeHost(checkCtx, candidate.OwnerID, row, false)
+			if hostErr != nil {
+				err = hostErr
+			} else {
+				answer, checkErr := deploy.SSH(checkCtx, other, fmt.Sprintf("k3s kubectl get node %q -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'", deploy.NodeName(row.Name)))
+				if checkErr != nil {
+					err = checkErr
+				} else if strings.TrimSpace(answer) != "True" {
+					err = fmt.Errorf("node not Ready from another control plane")
+				}
+			}
+		}
+		cancel()
+		if err != nil {
+			continue
+		}
+		for _, id := range []string{"wireguard", "kubernetes", "cluster"} {
+			steps = deploy.Mark(steps, id, "done", "État confirmé automatiquement sur le cluster.")
+		}
+		after, err := json.Marshal(steps)
+		if err != nil {
+			continue
+		}
+		if recovered, err := a.Store.RecoverFailedClusterDeploy(ctx, candidate.OwnerID, row.ID, row.Deploy, after); err == nil && recovered {
+			a.noteServer(ctx, candidate.OwnerID, row.ID, "deploy.recovered", "ok", "Nœud sain confirmé : l'échec du déploiement est résolu.")
+		}
+	}
+}
+
+func recoverableClusterSteps(steps []deploy.Step) bool {
+	if len(steps) == 0 || deploy.Has(steps, "leave") || !deploy.Done(steps, "machine") || !deploy.Done(steps, "ssh") || !deploy.Done(steps, "keys") {
+		return false
+	}
+	failure := false
+	for _, step := range steps {
+		switch step.ID {
+		case "machine", "ssh", "keys":
+			if step.Status != "done" {
+				return false
+			}
+		case "wireguard", "kubernetes", "cluster":
+			failure = failure || step.Status == "failed"
+		default:
+			if step.Status != "done" {
+				return false
+			}
+		}
+	}
+	return failure && deploy.Has(steps, "wireguard") && deploy.Has(steps, "kubernetes") && deploy.Has(steps, "cluster")
 }
 
 // knockApps calls the address of each published application: the servers
