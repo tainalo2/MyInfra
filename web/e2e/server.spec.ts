@@ -39,6 +39,32 @@ test.describe("server added by hand", () => {
     await expect(page.getByRole("tab", { name: "Réglages" })).toBeVisible();
   });
 
+  test("a running external server keeps its hosting and SSH fields in Settings", async ({ page }) => {
+    await page.route("**/api/**", (route) => route.fulfill({ status: 503, json: { error: "Not part of this test" } }));
+    await page.route("**/api/setup", (route) => route.fulfill({ json: { needed: false } }));
+    await page.route("**/api/session", (route) => route.fulfill({ json: { role: "admin", login: "test" } }));
+    await open(page, {
+      ...manual,
+      status: "linked",
+      address: "203.0.113.10",
+      place: "Paris",
+      hosting: { provider: "ovh", price: "12", period: "month", currency: "EUR" },
+      sshUser: "debian",
+    });
+    const place = page.getByLabel("Lieu");
+    const sshUser = page.getByPlaceholder("root");
+    await expect(place).toBeHidden();
+    await expect(sshUser).toBeHidden();
+    await page.getByRole("tab", { name: "Réglages" }).click();
+    await expect(place).toBeVisible();
+    await expect(page.getByRole("button", { name: "Hébergeur OVH" })).toBeVisible();
+    await expect(page.getByLabel("Prix")).toBeVisible();
+    await expect(sshUser).toHaveValue("debian");
+    await page.getByRole("tab", { name: "Pods" }).click();
+    await expect(place).toBeHidden();
+    await expect(sshUser).toBeHidden();
+  });
+
   test("a lost machine offers to reinstall, and only then gives the command", async ({ page }) => {
     const lost = { ...manual, status: "linked", reach: "lost", address: "203.0.113.10" };
     await open(page, lost);
