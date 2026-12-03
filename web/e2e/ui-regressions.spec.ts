@@ -8,7 +8,7 @@ test("assistant settings stay usable without configured key storage", async ({ p
   await page.route("**/api/assistant/status", (route) => route.fulfill({ json: { enabled: false, providers: [], models: {}, assistant_unavailable: true } }));
   await page.route("**/api/assistant/providers", (route) => route.fulfill({ json: [] }));
   await page.goto("/assistant-ia");
-  await expect(page.getByText("Claude", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Claude · Anthropic")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -20,7 +20,7 @@ test("a template with a cluster name can target an existing cluster", async ({ p
   } }));
   await page.route("**/api/clusters", (route) => route.fulfill({ json: [{ id: "existing", name: "Cluster actuel", origin: "created" }] }));
   await page.goto("/templates/demo/deploy");
-  const cluster = page.getByLabel("Cluster", { exact: true });
+  const cluster = page.locator("main select").first();
   await expect(cluster).toHaveValue("__new__");
   await cluster.selectOption("existing");
   await expect(page.getByLabel("Cluster créé")).toHaveCount(0);

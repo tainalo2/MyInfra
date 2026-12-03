@@ -41,7 +41,7 @@ export function Attention({ items, className = "" }: { items: AttentionItem[]; c
 
   if (items.length === 0) return null;
   return (
-    <details className={`rounded-md border border-line bg-surface ${className}`}>
+    <details role="region" aria-label={text("overview.attention")} className={`rounded-md border border-line bg-surface ${className}`}>
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[13px] text-muted [&::-webkit-details-marker]:hidden">
         <Icon icon={AlertTriangle} className={active.some((item) => item.tone === "bad") ? "text-bad" : active.length ? "text-warn" : "text-muted"} />
         <span>{text("overview.attention")}</span>

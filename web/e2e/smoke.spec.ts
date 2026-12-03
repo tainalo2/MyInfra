@@ -102,8 +102,14 @@ test.describe.serial("MyInfra", () => {
     await signIn(page);
     await page.goto("/?vue=apps");
     const attention = page.getByRole("region", { name: "À traiter" });
+    await attention.locator("summary").click();
     await expect(attention.getByText("wiki est en échec")).toBeVisible();
     await expect(attention.getByText("metube : tous les pods sur SW1")).toBeVisible();
+    await attention.getByRole("button", { name: "Ignorer" }).first().click();
+    await expect(attention.locator("summary")).toContainText("1");
+    await attention.getByRole("button", { name: /Afficher les éléments ignorés/ }).click();
+    await attention.getByRole("button", { name: "Réafficher" }).click();
+    await expect(attention.locator("summary")).toContainText("2");
     await page.getByRole("button", { name: /^metube En ligne/ }).click();
     await expect(page).toHaveURL(/sel=app%3Aa1|sel=app:a1/);
     const card = page.getByRole("region", { name: "Sélection" });
