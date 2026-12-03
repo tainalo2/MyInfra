@@ -357,7 +357,7 @@ jobs:
       - name: Démarrage
         timeout-minutes: 5
         run: |
-          sudo apt-get install -y -q "./out/myinfra_${VERSION}_linux_amd64.deb" xvfb xdotool
+          sudo apt-get install -y -q "./out/myinfra_${VERSION}_linux_amd64.deb" libwebkit2gtk-4.1-0 xvfb xdotool
           test -f /usr/share/applications/myinfra.desktop
           home="$RUNNER_TEMP/myinfra"
           fail() {
