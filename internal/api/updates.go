@@ -32,7 +32,10 @@ var updates = updateClock{last: map[string]time.Time{}, checking: map[string]boo
 
 // Updates looks for updates in the background, each kind at its own pace.
 func (a *API) Updates(ctx context.Context) {
-	a.resumeUpdateJobs()
+	// Only the copy holding the database lead runs this loop. In particular,
+	// an HTTP request may reach a pod on the node being drained; running the
+	// job there would leave it stranded when that pod is evicted.
+	go a.watchUpdateJobs(ctx)
 	select {
 	case <-ctx.Done():
 		return
@@ -46,10 +49,24 @@ func (a *API) Updates(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			// A job whose runner stopped, after an error of MyInfra itself, goes on.
-			a.resumeUpdateJobs()
 			a.checkDue(ctx, false)
 			a.nightly(ctx)
+		}
+	}
+}
+
+// watchUpdateJobs starts new jobs and resumes interrupted ones promptly,
+// independently of the slower update discovery and nightly work.
+func (a *API) watchUpdateJobs(ctx context.Context) {
+	a.resumeUpdateJobs()
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.resumeUpdateJobs()
 		}
 	}
 }

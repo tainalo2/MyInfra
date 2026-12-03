@@ -889,6 +889,7 @@ metadata:
   namespace: %s
 spec:
   maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       myinfra.io/service: %s
