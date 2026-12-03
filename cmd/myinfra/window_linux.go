@@ -90,17 +90,15 @@ var (
 // current one; 4.0 is still the one of older distributions.
 func loadGTK() bool {
 	var lib uintptr
-	var lastError error
 	for _, name := range []string{"libwebkit2gtk-4.1.so.0", "libwebkit2gtk-4.0.so.37"} {
 		if handle, err := purego.Dlopen(name, purego.RTLD_NOW|purego.RTLD_GLOBAL); err == nil {
 			lib = handle
 			break
 		} else {
-			lastError = err
+			slog.Warn("chargement WebKitGTK impossible", "library", name, "err", err)
 		}
 	}
 	if lib == 0 {
-		slog.Warn("fenêtre WebKitGTK indisponible", "err", lastError)
 		return false
 	}
 	// WebKitGTK brings GTK, GLib and libsoup: their symbols are found through it.
