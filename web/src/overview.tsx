@@ -16,6 +16,7 @@ import { urgent, useUpdates } from "./updates";
 import { WorldMap, healthOf, worst, type Inset, type MapSite, type Tone } from "./worldmap";
 import { useSession } from "./session";
 import { RedundancyDialog } from "./redundancy";
+import { Attention } from "./attention";
 
 type Mode = "serveurs" | "apps" | "pods";
 type Selection = { kind: "app" | "server" | "lieu" | "pod"; id: string } | null;
@@ -242,7 +243,6 @@ export function Overview() {
 
   const panel = (
     <Panel>
-      {attention.length > 0 ? <Attention items={attention} /> : null}
       <div role="tablist" aria-label={text("overview.title")} className="grid grid-cols-3 gap-1 rounded-md bg-status p-1">
         {modes.map((item) => (
           <button
@@ -282,6 +282,11 @@ export function Overview() {
           <Rows mode={mode} model={model} query={query} place={selection?.kind === "lieu" ? selection.id : ""} selection={selection} select={select} />
         )}
       </div>
+      <Attention items={attention.map((item) => ({
+        key: item.key,
+        tone: item.tone === "bad" ? "bad" : "warn",
+        label: item.to ? <Link to={item.to} className="underline-offset-2 hover:underline">{item.label}</Link> : <button type="button" onClick={item.onClick} className="text-left underline-offset-2 hover:underline">{item.label}</button>,
+      }))} />
     </Panel>
   );
 
@@ -455,32 +460,6 @@ function attentionOf(
     items.push({ key: "updates", tone: updates.some(urgent) ? "bad" : "warn", label: text("upd.waiting", { count: updates.length }), to: "/mises-a-jour" });
   }
   return items;
-}
-
-function Attention({ items }: { items: Item[] }) {
-  const tone = worst(items.map((item) => item.tone));
-  return (
-    <section aria-label={text("overview.attention")} className="flex flex-col gap-1 border-b border-line pb-3">
-      <h2 className={`flex items-center gap-2 ${tone === "bad" ? "text-bad" : "text-warn"}`}>
-        <Icon icon={AlertTriangle} />
-        {text("overview.attention")} · {items.length}
-      </h2>
-      <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-        {items.map((item) => (
-          <li key={item.key} className="flex items-center gap-2">
-            <Dot tone={item.tone} />
-            {item.to ? (
-              <Link to={item.to} className="truncate underline-offset-2 hover:underline">{item.label}</Link>
-            ) : (
-              <button type="button" onClick={item.onClick} className="truncate text-left underline-offset-2 hover:underline">
-                {item.label}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
 }
 
 function Dot({ tone }: { tone: Tone }) {

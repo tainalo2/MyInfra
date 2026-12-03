@@ -12,7 +12,7 @@ type ProviderCapability = { provider: string; supports_subscription_auth: boolea
 export type AssistantStatus = {
   enabled: boolean;
   providers: string[];
-  api_keys: string[];
+  api_keys?: string[];
   models: Record<string, unknown[]>;
   chatgpt_signin?: boolean;
   chatgpt_connected?: boolean;
@@ -44,7 +44,7 @@ export function AssistantProviders({ status, onChange }: { status: AssistantStat
           <ProviderCard
             key={id}
             id={id}
-            hasKey={status.api_keys.includes(id)}
+            hasKey={Array.isArray(status.api_keys) && status.api_keys.includes(id)}
             subscription={caps.find((cap) => cap.provider === id)?.supports_subscription_auth ?? false}
             chatgpt={id === "codex" && Boolean(status.chatgpt_signin)}
             connected={id === "codex" && Boolean(status.chatgpt_connected)}

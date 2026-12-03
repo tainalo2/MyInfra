@@ -168,7 +168,7 @@ func (s *Service) listProviders(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) status(w http.ResponseWriter, r *http.Request) {
 	if !s.Available() {
-		writeJSON(w, 200, map[string]any{"enabled": false, "providers": []string{}, "models": map[string][]ModelCapability{}, "assistant_unavailable": true, "reason": "no_master_key"})
+		writeJSON(w, 200, map[string]any{"enabled": false, "providers": []string{}, "api_keys": []string{}, "models": map[string][]ModelCapability{}, "assistant_unavailable": true, "reason": "no_master_key"})
 		return
 	}
 	ps := s.providerNames()

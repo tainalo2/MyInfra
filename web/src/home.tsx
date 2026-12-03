@@ -12,6 +12,7 @@ import { useSession } from "./session";
 import { Pill } from "./dnsrecords";
 import { RedundancyDialog, placements, type Placement } from "./redundancy";
 import { ListRow, RowGroup } from "./rows";
+import { Attention } from "./attention";
 import { ActionsMenu, Button, EmptyList, ErrorText, HealthDot, Icon, LoadingCards, MenuItem, PageTitle, TextButton, cardGrid, focus, removalOf, statusLabel, useDestructions, useListMode } from "./ui";
 
 type Filter = "all" | "running" | "preparing" | "failed" | "paused";
@@ -90,29 +91,6 @@ export function Home() {
       {apps && apps.length === 0 ? (
         canDeploy ? <EmptyList message={text("home.empty")} label={text("home.new")} onCreate={() => navigate("/nouveau")} /> : <p className="text-muted">{text("home.empty")}</p>
       ) : null}
-      {single.length > 0 ? (
-        <section aria-label={text("overview.attention")} className="mb-8 hidden rounded-md border border-line bg-surface md:block">
-          <h2 className="flex items-center gap-2 border-b border-line px-4 py-3 text-warn">
-            <Icon icon={AlertTriangle} />
-            {text("overview.attention")} · {single.length}
-          </h2>
-          <ul>
-            {single.map((app) => (
-              <li key={app.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-3 first:border-t-0">
-                <span className="flex flex-col">
-                  <span>{text("overview.singlePoint", { name: app.name, server: where.get(app.id)?.single ?? "" })}</span>
-                  <span className="text-[13px] text-muted">{text("apps.singleHint")}</span>
-                </span>
-                {canDeploy ? (
-                  <TextButton type="button" onClick={() => setSpreading(app)}>
-                    {text("apps.addCopy")}
-                  </TextButton>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
       {apps && apps.length > 0 ? (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -127,7 +105,7 @@ export function Home() {
                 className="min-w-0 flex-1 bg-transparent outline-none"
               />
             </label>
-            <div role="group" aria-label={text("apps.statusGroup")} className="-mx-4 flex w-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 md:mx-0 md:w-auto md:flex-wrap md:overflow-visible md:px-0">
+            <div role="group" aria-label={text("apps.statusGroup")} className="flex flex-wrap gap-2">
               {filters.map((key) => (
                 <Pill key={key} on={filter === key} onClick={() => setFilter(key)} count={key === "all" ? all.length : all.filter((app) => bucket(statusOf(app)) === key).length}>
                   {text(filterLabels[key])}
@@ -175,6 +153,11 @@ export function Home() {
           )}
         </>
       ) : null}
+      <Attention className="mt-6" items={single.map((app) => ({
+        key: `spof:${app.id}`,
+        label: <span className="flex flex-col"><span>{text("overview.singlePoint", { name: app.name, server: where.get(app.id)?.single ?? "" })}</span><span className="text-[13px] text-muted">{text("apps.singleHint")}</span></span>,
+        action: canDeploy ? <TextButton type="button" onClick={() => setSpreading(app)}>{text("apps.addCopy")}</TextButton> : undefined,
+      }))} />
       {pausing ? (
         <ConfirmDialog title={text("apps.pauseTitle", { name: pausing.name })} confirmLabel={text("apps.pauseAction")} onConfirm={() => setPaused(pausing, true)} onClose={() => setPausing(null)}>
           {text("apps.pauseHint")}

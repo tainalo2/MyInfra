@@ -90,7 +90,7 @@ func TestServiceWithoutMasterKeyIsUnavailable(t *testing.T) {
 		mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
 		return rec
 	}
-	if rec := call("GET", "/api/assistant/status", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"assistant_unavailable":true`) || !strings.Contains(rec.Body.String(), `"enabled":false`) {
+	if rec := call("GET", "/api/assistant/status", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"assistant_unavailable":true`) || !strings.Contains(rec.Body.String(), `"enabled":false`) || !strings.Contains(rec.Body.String(), `"api_keys":[]`) {
 		t.Fatalf("status %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := call("PUT", "/api/assistant/keys/claude", `{"key":"sk"}`); rec.Code != 503 {
