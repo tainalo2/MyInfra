@@ -16,7 +16,7 @@ func TestPodManifest(t *testing.T) {
 		"kind: Cluster", "instances: 2", "podAntiAffinityType: required", "name: database-app", "key: uri", "pg_isready -q -h database-rw -p 5432",
 		"https://myinfra.exemple.fr", "Host(`myinfra.exemple.fr`)", "certResolver: exemple-fr",
 		"node-role.kubernetes.io/control-plane", "DoesNotExist", "imagePullPolicy: Always",
-		"replicas: 2", "podAntiAffinity", "topologySpreadConstraints", "kind: PodDisruptionBudget", "minAvailable: 1",
+		"replicas: 2", "podAntiAffinity", "topologySpreadConstraints", "kind: PodDisruptionBudget", "minAvailable: 1", "unhealthyPodEvictionPolicy: AlwaysAllow",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("manque %s", want)

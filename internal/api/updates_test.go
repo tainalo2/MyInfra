@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -240,5 +242,32 @@ func TestRewindAfterTheWaitKeepsTheNode(t *testing.T) {
 	rewind(steps)
 	if steps[0].Status != "done" || steps[1].Status != "done" || steps[2].Status != "pending" || steps[3].Status != "pending" {
 		t.Fatalf("%+v", steps)
+	}
+}
+
+func TestWaitClusterReadyRecoversAfterReplicaReturns(t *testing.T) {
+	checks := 0
+	var details []string
+	err := waitClusterReady(context.Background(), time.Millisecond, func() error {
+		checks++
+		if checks < 3 {
+			return errors.New("myinfra/database : 1 instance sur 2")
+		}
+		return nil
+	}, func(detail string) { details = append(details, detail) })
+	if err != nil || checks != 3 || len(details) != 2 || details[0] != "myinfra/database : 1 instance sur 2" || details[1] != "" {
+		t.Fatalf("checks=%d details=%q err=%v", checks, details, err)
+	}
+}
+
+func TestWaitClusterReadyStopsAtDeadlineWithReason(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	var detail string
+	err := waitClusterReady(ctx, time.Millisecond, func() error {
+		return errors.New("myinfra/database : 1 instance sur 2")
+	}, func(next string) { detail = next })
+	if err == nil || !strings.Contains(err.Error(), "myinfra/database : 1 instance sur 2") || detail == "" {
+		t.Fatalf("detail=%q err=%v", detail, err)
 	}
 }

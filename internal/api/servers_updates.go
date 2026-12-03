@@ -520,7 +520,8 @@ func (a *API) startUpdateJob(w http.ResponseWriter, r *http.Request, clusterID, 
 		name = servers[0].ClusterName
 	}
 	a.note(r.Context(), owner, newID(), "server.update", "info", "Mise à jour de "+name+" lancée.", serverID, clusterID)
-	go a.runUpdateJob(job.ID, owner)
+	// The leader's update watcher picks this up within a few seconds. Starting
+	// it in the request pod is unsafe: that pod may be evicted by its own drain.
 	writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID})
 }
 
@@ -598,7 +599,7 @@ func (a *API) resumeUpdateJob(w http.ResponseWriter, r *http.Request) {
 	if body.SkipDrain {
 		a.note(r.Context(), owner, newID(), "server.update", "warn", "Mise à jour de "+bypassName+" reprise sans déplacement des pods, à la demande.", job.ServerID, job.ClusterID)
 	}
-	go a.runUpdateJob(job.ID, owner)
+	// The leader's update watcher also owns resumed jobs.
 	writeJSON(w, http.StatusAccepted, map[string]string{"id": job.ID})
 }
 
@@ -827,7 +828,7 @@ func (a *API) stopUpdateJobs(ctx context.Context, owner, serverID, clusterID str
 
 func stepTimeout(action string) time.Duration {
 	switch action {
-	case "drain", "reboot", "k3s":
+	case "check", "drain", "reboot", "k3s":
 		return 12 * time.Minute
 	case "packages":
 		return 30 * time.Minute
@@ -900,7 +901,14 @@ func (a *API) runUpdateStep(ctx context.Context, owner string, steps []updateSte
 	node := deploy.NodeName(server.Name)
 	switch step.Action {
 	case "check":
-		if err := a.clusterReady(ctx, owner, server); err != nil {
+		if err := waitClusterReady(ctx, 10*time.Second, func() error {
+			return a.clusterReady(ctx, owner, server)
+		}, func(detail string) {
+			if detail != step.Detail {
+				step.Detail = detail
+				report()
+			}
+		}); err != nil {
 			return err
 		}
 		if host, err := a.kubeHost(ctx, owner, server); err == nil {
@@ -997,6 +1005,30 @@ func (a *API) runUpdateStep(ctx context.Context, owner string, steps []updateSte
 		})
 	}
 	return errString("Étape inconnue.")
+}
+
+// waitClusterReady allows the previous node's databases and storage to
+// recover after a reboot before checking the next node. It keeps the reason
+// visible while waiting and still fails when the step's deadline expires.
+func waitClusterReady(ctx context.Context, interval time.Duration, check func() error, report func(string)) error {
+	last := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return errString("Le cluster n'est pas redevenu complet avant le délai : " + last)
+		}
+		if err := check(); err == nil {
+			report("")
+			return nil
+		} else if detail := err.Error(); detail != last {
+			last = detail
+			report(detail)
+		}
+		select {
+		case <-ctx.Done():
+			return errString("Le cluster n'est pas redevenu complet avant le délai : " + last)
+		case <-time.After(interval):
+		}
+	}
 }
 
 // packagesScript upgrades the packages without asking anything: the files a

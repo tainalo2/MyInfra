@@ -206,6 +206,7 @@ metadata:
   namespace: %[1]s
 spec:
   minAvailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       myinfra.io/service: myinfra

@@ -216,6 +216,7 @@ func TestRenderKeepsCopiesAnsweringDuringAnUpdate(t *testing.T) {
 		"maxUnavailable: 0\n      maxSurge: 1",
 		"kind: PodDisruptionBudget\nmetadata:\n  name: front",
 		"kind: PodDisruptionBudget\nmetadata:\n  name: postgres",
+		"unhealthyPodEvictionPolicy: AlwaysAllow",
 		"tcpSocket:\n              port: 80",
 		"tcpSocket:\n              port: 5432",
 		"tolerationSeconds: 30",
