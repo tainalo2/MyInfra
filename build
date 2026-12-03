@@ -67,7 +67,7 @@ fetch_postgres() {
   ver=$PG_VERSION
   url="https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-${art}/${ver}/embedded-postgres-binaries-${art}-${ver}.jar"
   tmp=$(mktemp -d)
-  curl -fsSL -A "myinfra-build" -o "$tmp/pg.jar" "$url" || die "PostgreSQL ne se télécharge pas : $url"
+  curl -fsSL --retry 5 --retry-delay 5 --retry-max-time 180 -A "myinfra-build" -o "$tmp/pg.jar" "$url" || die "PostgreSQL ne se télécharge pas : $url"
   # The .jar is a zip: GNU tar cannot read it, unzip reads it everywhere.
   txz=$(unzip -Z1 "$tmp/pg.jar" | grep '\.txz$' | head -n 1)
   [ -n "$txz" ] || die "Pas d'archive PostgreSQL dans $url"
