@@ -3,6 +3,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -89,13 +90,17 @@ var (
 // current one; 4.0 is still the one of older distributions.
 func loadGTK() bool {
 	var lib uintptr
+	var lastError error
 	for _, name := range []string{"libwebkit2gtk-4.1.so.0", "libwebkit2gtk-4.0.so.37"} {
 		if handle, err := purego.Dlopen(name, purego.RTLD_NOW|purego.RTLD_GLOBAL); err == nil {
 			lib = handle
 			break
+		} else {
+			lastError = err
 		}
 	}
 	if lib == 0 {
+		slog.Warn("fenêtre WebKitGTK indisponible", "err", lastError)
 		return false
 	}
 	// WebKitGTK brings GTK, GLib and libsoup: their symbols are found through it.
@@ -147,11 +152,16 @@ func loadGTK() bool {
 func showWindow(string) (shown bool) {
 	// A symbol missing from an old WebKitGTK panics while binding.
 	defer func() {
-		if recover() != nil {
+		if problem := recover(); problem != nil {
+			slog.Warn("fenêtre MyInfra indisponible", "err", problem)
 			shown = false
 		}
 	}()
-	if !loadGTK() || !gtk.initCheck(0, 0) {
+	if !loadGTK() {
+		return false
+	}
+	if !gtk.initCheck(0, 0) {
+		slog.Warn("GTK ne peut pas utiliser l'affichage", "display", os.Getenv("DISPLAY"))
 		return false
 	}
 	// The name the desktop matches with myinfra.desktop, for its icon.
