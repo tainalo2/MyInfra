@@ -433,6 +433,7 @@ jobs:
         run: |
           docker pull "${{ needs.version.outputs.image }}"
           test "$(docker run --rm "${{ needs.version.outputs.image }}" --version)" = "${{ needs.version.outputs.version }}"
+          docker run --rm --entrypoint git "${{ needs.version.outputs.image }}" --version
 
   release:
     needs: [version, binaries, windows, windows-app, macos, linux-app, image]
