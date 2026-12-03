@@ -25,7 +25,7 @@ ARG TOFU_VERSION=1.13.1
 ARG ANSIBLE_VERSION=2.18.18
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates openssh-client python3 python3-venv curl unzip; \
+    apt-get install -y --no-install-recommends ca-certificates git openssh-client python3 python3-venv curl unzip; \
     python3 -m venv /opt/ansible; \
     /opt/ansible/bin/pip install --no-cache-dir "ansible-core==${ANSIBLE_VERSION}"; \
     for tool in /opt/ansible/bin/ansible*; do ln -s "$tool" /usr/local/bin/; done; \
