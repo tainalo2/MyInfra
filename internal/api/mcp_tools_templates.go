@@ -241,14 +241,15 @@ func mcpTemplateTools() []mcpTool {
 		},
 		{
 			Name: "run_template", Title: "Lancer un modèle", Role: store.RoleDeploy, Write: true, Destructive: true,
-			Description: "Lance un modèle : achète les machines qui y sont décrites et installe ses applications. Chaque machine doit déjà avoir son provider, son offre et une clé SSH (get_template, puis update_template). body remplace le corps enregistré pour ce lancement seulement. Deux appels : le récapitulatif et un code, puis le lancement après l'accord explicite de l'utilisateur.",
+			Description: "Lance un modèle : achète les machines qui y sont décrites et installe ses applications. Un modèle sans machines peut cibler un cluster ou un serveur seul existant. Chaque machine à acheter doit déjà avoir son provider, son offre et une clé SSH (get_template, puis update_template). body remplace le corps enregistré pour ce lancement seulement. Deux appels : le récapitulatif et un code, puis le lancement après l'accord explicite de l'utilisateur.",
 			Schema: object([]string{"template"}, map[string]any{
 				"template":       text("Nom du modèle."),
 				"body":           bodyArg,
 				"target_cluster": text("Cluster existant où installer les applications, au lieu d'en créer un."),
+				"target_server":  text("Serveur seul existant où installer les applications d'un modèle sans machines."),
 				"confirmation":   confirmationArg,
 			}),
-			Routes: []string{"GET /api/templates", "GET /api/clusters", "POST /api/templates/{id}/runs"},
+			Routes: []string{"GET /api/templates", "GET /api/clusters", "GET /api/servers", "POST /api/templates/{id}/runs"},
 			Run:    runTemplate,
 		},
 		{
@@ -324,6 +325,7 @@ func runTemplate(c *mcpCall, raw json.RawMessage) (string, error) {
 		Template      string          `json:"template"`
 		Body          json.RawMessage `json:"body"`
 		TargetCluster string          `json:"target_cluster"`
+		TargetServer  string          `json:"target_server"`
 		Confirmation  string          `json:"confirmation"`
 	}](raw)
 	if err != nil {
@@ -346,14 +348,18 @@ func runTemplate(c *mcpCall, raw json.RawMessage) (string, error) {
 		_ = json.Unmarshal(encoded, &payload)
 	}
 	label := row.Name
-	if strings.TrimSpace(args.TargetCluster) != "" {
-		cluster, err := c.cluster(args.TargetCluster)
+	if strings.TrimSpace(args.TargetCluster) != "" || strings.TrimSpace(args.TargetServer) != "" {
+		dest, err := c.destination(strings.TrimSpace(args.TargetCluster), strings.TrimSpace(args.TargetServer))
 		if err != nil {
 			return "", err
 		}
-		payload["targetClusterId"] = cluster.ID
+		if dest.kind == "cluster" {
+			payload["targetClusterId"] = dest.id
+		} else {
+			payload["targetServerId"] = dest.id
+		}
 		delete(payload, "clusterName")
-		label = row.Name + " sur " + cluster.Name
+		label = row.Name + " sur " + dest.name
 	}
 	return c.confirmed(raw, args.Confirmation, func() (string, string, error) {
 		return templateRecap(label, payload), fingerprintOf(payload), nil

@@ -11,6 +11,7 @@ import {
   type DnsZone,
   type Project,
   type Secret,
+  type Server,
   type Template,
   type TemplateApp,
   type TemplateBody,
@@ -313,7 +314,7 @@ export function TemplateEditor() {
     api<Template>(`/api/templates/${id}`)
       .then((row) => {
         const next = {
-          clusterName: row.body.clusterName ?? "",
+          clusterName: row.body.servers?.length ? row.body.clusterName ?? "" : "",
           servers: row.body.servers ?? [],
           applications: row.body.applications ?? [],
         };
@@ -388,11 +389,11 @@ export function TemplateEditor() {
 
   function remove() {
     setChosen(null);
-    if (kind === "server") setBody({ ...body, servers: servers.filter((_, i) => i !== index) });
+    if (kind === "server") setBody({ ...body, servers: servers.filter((_, i) => i !== index), clusterName: servers.length === 1 ? "" : body.clusterName });
     else setBody({ ...body, applications: apps.filter((_, i) => i !== index) });
   }
 
-  const clusterField = (
+  const clusterField = servers.length === 0 ? <p className="text-muted">{text("template.targetOnDeploy")}</p> : (
     <Field label={text("cluster.name")}>
       <Input value={body.clusterName ?? ""} placeholder={text("ui.videPourChoisirUnClusterAu")} onChange={(e) => setBody({ ...body, clusterName: e.target.value })} />
     </Field>
@@ -441,6 +442,11 @@ export function TemplateEditor() {
                   <Icon icon={Plus} />
                   {text("template.fromPackage")}
                 </TextButton>
+                {servers.length > 0 ? (
+                  <TextButton type="button" onClick={() => { setBody({ ...body, servers: [], clusterName: "" }); setChosen(null); }}>
+                    {text("template.removeServers")}
+                  </TextButton>
+                ) : null}
                 {id ? (
                   <Button type="button" variant="secondary" className="sm:py-1!" onClick={() => navigate(`/templates/${id}/deploy`)}>
                     {text("template.deployment")}
@@ -504,12 +510,13 @@ export function TemplateLaunch() {
   const [template, setTemplate] = useState<Template | null>(null);
   const [body, setBody] = useState<TemplateBody>({});
   const [target, setTarget] = useState("");
-  const [clusterMode, setClusterMode] = useState<"new" | "existing">("existing");
+  const [clusterMode, setClusterMode] = useState<"new" | "existing" | "server">("existing");
   const [confirming, setConfirming] = useState(false);
   const [providers, setProviders] = useState<Secret[]>([]);
   const [keys, setKeys] = useState<Secret[]>([]);
   const [zones, setZones] = useState<DnsZone[]>([]);
   const [clusters, setClusters] = useState<Cluster[]>([]);
+  const [soloServers, setSoloServers] = useState<Server[]>([]);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   // The element of the plan whose settings show, and which of its parts.
@@ -523,8 +530,9 @@ export function TemplateLaunch() {
       api<Secret[]>("/api/secrets"),
       api<DnsZone[]>("/api/dns/zones").catch(() => [] as DnsZone[]),
       api<Cluster[]>("/api/clusters"),
+      api<Server[]>("/api/servers"),
     ])
-      .then(([row, secrets, nextZones, nextClusters]) => {
+      .then(([row, secrets, nextZones, nextClusters, nextServers]) => {
         const next = {
           clusterName: row.body.clusterName ?? "",
           servers: row.body.servers ?? [],
@@ -532,11 +540,12 @@ export function TemplateLaunch() {
         };
         setTemplate(row);
         setBody(next);
-        setClusterMode(next.clusterName ? "new" : "existing");
+        setClusterMode(next.clusterName && next.servers.length > 0 ? "new" : "existing");
         setProviders(secrets.filter((secret) => secret.kind === "provider_token"));
         setKeys(secrets.filter((secret) => secret.kind === "ssh_key"));
         setZones(nextZones);
         setClusters(nextClusters);
+        setSoloServers(nextServers.filter((server) => !server.clusterId && server.status === "linked"));
       })
       .catch((err) => setError(err.message))
       .finally(() => setReady(true));
@@ -546,7 +555,7 @@ export function TemplateLaunch() {
   async function launch() {
     const run = await api<TemplateRun>(`/api/templates/${id}/runs`, {
       method: "POST",
-      body: JSON.stringify({ ...effectiveBody, targetClusterId: clusterMode === "existing" ? target : "" }),
+      body: JSON.stringify({ ...effectiveBody, targetClusterId: clusterMode === "existing" ? target : "", targetServerId: clusterMode === "server" ? target : "" }),
     });
     navigate(`/templates/suivis/${run.id}`);
   }
@@ -555,36 +564,39 @@ export function TemplateLaunch() {
   if (!template) return <ErrorText>{error || text("common.notFound")}</ErrorText>;
   const servers = body.servers ?? [];
   const apps = body.applications ?? [];
-  const effectiveBody = clusterMode === "existing" ? { ...body, clusterName: "" } : body;
+  const effectiveBody = clusterMode === "new" ? body : { ...body, clusterName: "" };
   const missing = hasGaps(effectiveBody, zones);
+  const soloCopies = clusterMode === "server" && apps.some((app) => (app.replicas ?? 1) > 1);
   const choices = clusters.filter((cluster) => (servers.length > 0 ? cluster.origin !== "imported" : true));
 
-  const clusterLabel = clusterMode === "new" ? body.clusterName ?? "" : choices.find((cluster) => cluster.id === target)?.name || "";
+  const clusterLabel = clusterMode === "new" ? body.clusterName ?? "" : clusterMode === "server" ? soloServers.find((server) => server.id === target)?.name || "" : choices.find((cluster) => cluster.id === target)?.name || "";
   const model = templatePlan(effectiveBody, {
     cluster: clusterLabel,
     serverReady,
     appReady: (app) => !(app.names ?? []).some((name) => name.subdomain.trim() !== "" && !knownZone(name.zone, zones)),
   });
-  const canContinue = !missing && (clusterMode === "new" ? Boolean(body.clusterName?.trim()) : Boolean(target));
+  const canContinue = !missing && !soloCopies && (clusterMode === "new" ? Boolean(body.clusterName?.trim()) && servers.length > 0 : Boolean(target));
   const setServer = (index: number, next: TemplateServer) => setBody({ ...body, servers: servers.map((item, i) => (i === index ? next : item)) });
   const setApp = (index: number, next: TemplateApp) => setBody({ ...body, applications: apps.map((item, i) => (i === index ? next : item)) });
   const clusterField = (
     <div className="flex flex-col gap-3">
-      <Field label={text("field.cluster")}>
-        <Select value={clusterMode === "new" ? "__new__" : target} onChange={(e) => {
+      <Field label={text("template.destination")}>
+        <Select value={clusterMode === "new" ? "__new__" : clusterMode === "server" ? `server:${target}` : `cluster:${target}`} onChange={(e) => {
           if (e.target.value === "__new__") { setClusterMode("new"); setTarget(""); }
-          else { setClusterMode("existing"); setTarget(e.target.value); }
+          else if (e.target.value.startsWith("server:")) { setClusterMode("server"); setTarget(e.target.value.slice(7)); }
+          else { setClusterMode("existing"); setTarget(e.target.value.slice(8)); }
         }} required>
-          <option value="">{text("common.choose")}</option>
-          <option value="__new__">{text("template.createCluster")}</option>
-          {choices.map((cluster) => <option key={cluster.id} value={cluster.id}>{cluster.name}</option>)}
+          <option value="cluster:">{text("common.choose")}</option>
+          {servers.length > 0 ? <option value="__new__">{text("template.createCluster")}</option> : null}
+          {choices.map((cluster) => <option key={cluster.id} value={`cluster:${cluster.id}`}>{text("field.cluster")} · {cluster.name}</option>)}
+          {servers.length === 0 ? soloServers.map((server) => <option key={server.id} value={`server:${server.id}`}>{text("server.alone")} · {server.name}</option>) : null}
         </Select>
       </Field>
       {clusterMode === "new" ? (
         <Field label={text("template.createdCluster")}>
           <Input value={body.clusterName ?? ""} onChange={(e) => setBody({ ...body, clusterName: e.target.value })} required />
         </Field>
-      ) : choices.length === 0 ? <p className="text-muted">{text("template.noCluster")}</p> : null}
+      ) : choices.length === 0 && soloServers.length === 0 ? <p className="text-muted">{text("template.noDestination")}</p> : null}
     </div>
   );
 
@@ -612,6 +624,7 @@ export function TemplateLaunch() {
           <ErrorText>{error}</ErrorText>
         </div>
       ) : null}
+      {soloCopies ? <p className="mb-4 text-warn">{text("template.soloCopies")}</p> : null}
       <PlanPanel
         model={model}
         label={text("plan.labelTemplate")}
@@ -720,7 +733,7 @@ export function TemplateLaunch() {
           <div className="flex flex-col gap-2">
             {clusterLabel ? (
               <p>
-                {text("field.cluster")} {clusterLabel}
+                {clusterMode === "server" ? text("server.alone") : text("field.cluster")} {clusterLabel}
               </p>
             ) : null}
             <p>{text("plan.templateSummary", { apps: apps.length, servers: servers.length })}</p>

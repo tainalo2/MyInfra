@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"myinfra/internal/box"
 	"myinfra/internal/store"
 )
 
@@ -61,9 +62,13 @@ func leadAPI(t *testing.T, replica bool, role store.CopyRole) (*API, chan struct
 		t.Fatal(err)
 	}
 	key := sha256.Sum256([]byte("test lead key"))
+	secretBox, err := box.New(key[:])
+	if err != nil {
+		t.Fatal(err)
+	}
 	restarted := make(chan struct{}, 1)
 	roleRestartDelay = 0
-	a := &API{Store: db, Master: key[:], Replica: replica, Restart: func() { restarted <- struct{}{} }}
+	a := &API{Store: db, Master: key[:], Box: secretBox, Replica: replica, Restart: func() { restarted <- struct{}{} }}
 	return a, restarted
 }
 

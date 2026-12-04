@@ -74,6 +74,7 @@ type Step struct {
 type Run struct {
 	ClusterName     string   `json:"clusterName,omitempty"`
 	TargetClusterID string   `json:"targetClusterId,omitempty"`
+	TargetServerID  string   `json:"targetServerId,omitempty"`
 	Servers         []Server `json:"servers,omitempty"`
 	Applications    []App    `json:"applications,omitempty"`
 	Steps           []Step   `json:"steps"`
@@ -186,17 +187,22 @@ func Gaps(body Body) []string {
 	return gaps
 }
 
-func Build(body Body, targetClusterID string) Run {
+func Build(body Body, targetClusterID string, targetServerID ...string) Run {
 	run := Run{
 		ClusterName:     strings.TrimSpace(body.ClusterName),
 		TargetClusterID: strings.TrimSpace(targetClusterID),
 		Servers:         body.Servers,
 		Applications:    body.Applications,
 	}
+	if len(targetServerID) > 0 {
+		run.TargetServerID = strings.TrimSpace(targetServerID[0])
+	}
 	if run.ClusterName != "" {
 		run.Steps = append(run.Steps, Step{Kind: "cluster", Name: run.ClusterName, Status: "pending"})
 	} else if run.TargetClusterID != "" {
 		run.Steps = append(run.Steps, Step{Kind: "cluster", Name: run.TargetClusterID, Status: "done", ResourceID: run.TargetClusterID})
+	} else if run.TargetServerID != "" {
+		run.Steps = append(run.Steps, Step{Kind: "target", Name: run.TargetServerID, Status: "done", ResourceID: run.TargetServerID})
 	}
 	for _, server := range run.Servers {
 		run.Steps = append(run.Steps, Step{Kind: "server", Name: server.Name, Status: "pending"})

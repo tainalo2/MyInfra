@@ -425,6 +425,7 @@ func (a *API) templateFromCluster(w http.ResponseWriter, r *http.Request) {
 func (a *API) startTemplateRun(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		TargetClusterID string `json:"targetClusterId"`
+		TargetServerID  string `json:"targetServerId"`
 		blueprint.Body
 	}
 	if err := readJSON(w, r, &input); err != nil {
@@ -475,10 +476,36 @@ func (a *API) startTemplateRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	target := strings.TrimSpace(input.TargetClusterID)
+	targetServer := strings.TrimSpace(input.TargetServerID)
+	if target != "" && targetServer != "" {
+		writeError(w, http.StatusBadRequest, "Choisissez une seule cible.")
+		return
+	}
+	if targetServer != "" {
+		if body.ClusterName != "" || len(body.Servers) > 0 {
+			writeError(w, http.StatusBadRequest, "Un serveur seul ne peut recevoir que des applications.")
+			return
+		}
+		for _, app := range body.Applications {
+			if app.Replicas > 1 {
+				writeError(w, http.StatusBadRequest, "Une application avec plusieurs copies demande un cluster.")
+				return
+			}
+		}
+		server, err := a.Store.Server(r.Context(), owner, targetServer)
+		if err != nil {
+			a.mapErr(w, err)
+			return
+		}
+		if server.ClusterID != "" || server.Status != "linked" {
+			writeError(w, http.StatusConflict, "Choisissez un serveur seul déjà lié.")
+			return
+		}
+	}
 	if body.ClusterName != "" {
 		target = ""
-	} else if target == "" {
-		writeError(w, http.StatusBadRequest, "Choisissez un cluster.")
+	} else if target == "" && targetServer == "" {
+		writeError(w, http.StatusBadRequest, "Choisissez un cluster ou un serveur seul.")
 		return
 	}
 	if target != "" {
@@ -496,7 +523,7 @@ func (a *API) startTemplateRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	run := blueprint.Build(body, target)
+	run := blueprint.Build(body, target, targetServer)
 	if target != "" {
 		cluster, err := a.Store.Cluster(r.Context(), owner, target)
 		if err != nil {
@@ -506,6 +533,10 @@ func (a *API) startTemplateRun(w http.ResponseWriter, r *http.Request) {
 		if len(run.Steps) > 0 && run.Steps[0].Kind == "cluster" {
 			run.Steps[0].Name = cluster.Name
 		}
+	}
+	if targetServer != "" {
+		server, _ := a.Store.Server(r.Context(), owner, targetServer)
+		run.Steps[0].Name = server.Name
 	}
 	raw, err := json.Marshal(run)
 	if err != nil {
@@ -609,6 +640,11 @@ func (a *API) advance(ctx context.Context, row store.TemplateRun) {
 		status := map[string]string{}
 		leader := false
 		clusterID := runClusterID(run)
+		if run.TargetServerID != "" {
+			if server, err := a.Store.Server(ctx, row.OwnerID, run.TargetServerID); err == nil && server.ClusterID == "" && server.Status == "linked" {
+				leader = true
+			}
+		}
 		if clusterID != "" {
 			servers, err := a.Store.ListServers(ctx, row.OwnerID)
 			if err != nil {
@@ -816,12 +852,20 @@ func (a *API) createRunApp(ctx context.Context, owner string, run *blueprint.Run
 		return fmt.Errorf("Donnez un nom à l'application.")
 	}
 	clusterID := runClusterID(*run)
-	origin, _, _, _, err := a.Store.ClusterKube(ctx, owner, clusterID)
-	if err != nil {
-		return err
-	}
-	if origin != "created" && len(run.Servers) > 0 {
-		return fmt.Errorf("Ce cluster est lu par Argo CD.")
+	serverID := run.TargetServerID
+	if serverID != "" {
+		server, err := a.Store.Server(ctx, owner, serverID)
+		if err != nil || server.ClusterID != "" || server.Status != "linked" {
+			return fmt.Errorf("Le serveur seul n'est plus disponible.")
+		}
+	} else {
+		origin, _, _, _, err := a.Store.ClusterKube(ctx, owner, clusterID)
+		if err != nil {
+			return err
+		}
+		if origin != "created" && len(run.Servers) > 0 {
+			return fmt.Errorf("Ce cluster est lu par Argo CD.")
+		}
 	}
 	if app.Replicas == 0 {
 		app.Replicas = 1
@@ -833,7 +877,7 @@ func (a *API) createRunApp(ctx context.Context, owner string, run *blueprint.Run
 		for _, svc := range app.Services {
 			services = append(services, serviceBody{Name: svc.Name, Image: svc.Image, Published: svc.Published, Disk: svc.Disk, Replicas: svc.Replicas, Listen: svc.Listen, DiskPath: svc.DiskPath, DiskGi: svc.DiskGi, Args: svc.Args})
 		}
-		built, imageRef, gitVars, err := a.materializeGitApp(ctx, owner, "", clusterID, name, source, services)
+		built, imageRef, gitVars, err := a.materializeGitApp(ctx, owner, serverID, clusterID, name, source, services)
 		if err != nil {
 			return err
 		}
@@ -917,6 +961,11 @@ func (a *API) createRunApp(ctx context.Context, owner string, run *blueprint.Run
 		SourceKind: app.SourceKind, Source: source, DestinationKind: "cluster", ClusterID: clusterID,
 		Replicas: app.Replicas, Variables: vars, Services: stored,
 		DefaultID: newID(), DefaultHost: slug(name) + "." + appsDomain(a.AppsDomain),
+	}
+	if serverID != "" {
+		in.DestinationKind = "server"
+		in.ServerID = serverID
+		in.ClusterID = ""
 	}
 	seen := map[string]bool{}
 	accounts := map[string]string{}

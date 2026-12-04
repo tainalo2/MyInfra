@@ -21,8 +21,8 @@ test("a template with a cluster name can target an existing cluster", async ({ p
   await page.route("**/api/clusters", (route) => route.fulfill({ json: [{ id: "existing", name: "Cluster actuel", origin: "created" }] }));
   await page.goto("/templates/demo/deploy");
   const cluster = page.locator("main select").first();
-  await expect(cluster).toHaveValue("__new__");
-  await cluster.selectOption("existing");
+  await expect(cluster).toHaveValue("cluster:");
+  await cluster.selectOption("cluster:existing");
   await expect(page.getByLabel("Cluster créé")).toHaveCount(0);
   await page.getByRole("button", { name: "Déployer" }).first().click();
   const request = page.waitForRequest((req) => req.url().endsWith("/api/templates/demo/runs") && req.method() === "POST");

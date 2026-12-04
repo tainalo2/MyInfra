@@ -96,6 +96,20 @@ func TestAppsOnlyStartWhenTheClusterIsReady(t *testing.T) {
 	}
 }
 
+func TestApplicationOnlyTemplateTargetsExistingServer(t *testing.T) {
+	body := Body{Applications: []App{{Name: "site", SourceKind: "image", Source: "nginx"}}}
+	if message := Validate(body); message != "" {
+		t.Fatal(message)
+	}
+	run := Build(body, "", "server-1")
+	if run.TargetServerID != "server-1" || len(run.Servers) != 0 || len(run.Steps) != 2 || run.Steps[0].Kind != "target" || run.Steps[0].Status != "done" {
+		t.Fatalf("unexpected standalone run: %+v", run)
+	}
+	if next := Next(run, true, nil); next.Kind != "application" {
+		t.Fatalf("expected application step, got %+v", next)
+	}
+}
+
 func TestExportDropsSecretIdentifiers(t *testing.T) {
 	doc := Export("démo", Body{
 		ClusterName: "demo",
